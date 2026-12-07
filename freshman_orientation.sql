@@ -685,3 +685,33 @@ INSERT INTO `sys_user_role` VALUES ('4', '4', '2');
 INSERT INTO `sys_user_role` VALUES ('5', '5', '2');
 INSERT INTO `sys_user_role` VALUES ('6', '6', '2');
 INSERT INTO `sys_user_role` VALUES ('7', '7', '2');
+
+-- ----------------------------
+-- Table structure for `kb_file_doc`
+-- 文件知识库（RAG 文件上传解析）：管理员上传的 txt/md/docx/pdf 解析出的正文存放处，
+-- 是 RAG 的第 11 路数据源（com.freshman.rag.source.FileDocSource）。
+-- 本表只存原始材料；切块与向量数据归 kb_document / kb_chunk，由索引器维护。
+--
+-- 注意：这里刻意用 CREATE TABLE IF NOT EXISTS 而**不加 DROP TABLE** ——
+--       本表存的是管理员上传的资料，重导整库脚本时不能把它清掉。
+-- 与 docs/sql/kb_file_doc.sql 内容一致，改动请两处同改。
+-- ----------------------------
+CREATE TABLE IF NOT EXISTS `kb_file_doc` (
+  `id`          bigint(20)   NOT NULL AUTO_INCREMENT COMMENT '文件文档ID',
+  `title`       varchar(300) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '标题(默认取文件名去扩展名)',
+  `file_name`   varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '原始文件名',
+  `file_type`   varchar(10)  COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '文件类型: txt/md/docx/pdf',
+  `content`     mediumtext   COLLATE utf8mb4_unicode_ci COMMENT '提取出的正文',
+  `char_count`  int(11)      DEFAULT '0' COMMENT '正文字符数',
+  `status`      tinyint(4)   DEFAULT '1' COMMENT '状态: 0-禁用 1-启用(FileDocSource 只抽取 status=1)',
+  `create_time` datetime     DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  `update_time` datetime     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='RAG文件知识库表';
+
+-- =============================================================================
+--  RAG 相关表（kb_document / kb_chunk / ai_retrieval_log）说明
+--  这三张表由 docs/sql/2026-09-18_rag_schema.sql 创建。
+--  该脚本当前**不在仓库中**，但目标库已存在这三张表（含既有 173 条知识块数据）。
+--  全新环境部署时需要补齐该脚本，否则 RAG 检索链路不可用。
+-- =============================================================================

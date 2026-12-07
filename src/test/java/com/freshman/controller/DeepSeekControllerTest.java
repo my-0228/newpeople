@@ -104,6 +104,66 @@ class DeepSeekControllerTest {
         verify(deepSeekChatService, never()).chat(anyString(), anyString(), any(), any());
     }
 
+    // ==================== 历史落库：刷新页面后仍能看到问答 ====================
+
+    @Test
+    @DisplayName("Agent 成功路径必须落库：否则刷新页面 /api/deepseek/history 恒为空（历史不展示的根因）")
+    void agentSuccessPersistsHistoryForReload() {
+        AgentAnswer a = new AgentAnswer();
+        a.setTurnId("turn-persist-1");
+        a.setAnswer("宿舍有空调。");
+        a.setStopReason("final_answer");
+        a.setDegraded(false);
+        a.setSteps(List.of());
+        when(agentOrchestrator.run(anyString(), anyString(), any())).thenReturn(a);
+        when(currentUserResolver.resolveId(principal)).thenReturn(88L);
+        when(httpRequest.getHeader(anyString())).thenReturn(null);
+        when(httpRequest.getRemoteAddr()).thenReturn("10.0.0.7");
+
+        Result<AgentChatResponse> r = controller.chat(req("宿舍有空调吗"), httpRequest, principal);
+
+        assertEquals(200, r.getCode().intValue());
+        // 关键：Agent 路径不经过 chat()，落库必须由控制器显式发起，且字段与旧链路口径一致
+        verify(deepSeekChatService).recordHistory(88L, "sess-1", "宿舍有空调吗", "宿舍有空调。", "10.0.0.7");
+    }
+
+    @Test
+    @DisplayName("Agent 降级：已由 chat() 内部落库，控制器不得再落一次（否则历史里同一条问答出现两遍）")
+    void degradedDoesNotDoublePersist() {
+        AgentAnswer a = new AgentAnswer();
+        a.setTurnId("turn-degraded-p");
+        a.setAnswer(null);
+        a.setStopReason("degraded");
+        a.setDegraded(true);
+        a.setSteps(List.of());
+        when(agentOrchestrator.run(anyString(), anyString(), any())).thenReturn(a);
+        when(currentUserResolver.resolveId(principal)).thenReturn(88L);
+        when(deepSeekChatService.chat(anyString(), anyString(), isNull(), eq(88L)))
+                .thenReturn(legacyAnswer("降级后的本地答案"));
+
+        controller.chat(req("军训服不合身怎么办"), httpRequest, principal);
+
+        verify(deepSeekChatService).chat(anyString(), anyString(), isNull(), eq(88L));
+        verify(deepSeekChatService, never())
+                .recordHistory(any(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("agent.enabled=false：落库仍由 chat() 负责，控制器不额外调 recordHistory")
+    void disabledAgentDoesNotRecordSeparately() {
+        props.setEnabled(false);
+        when(currentUserResolver.resolveId(principal)).thenReturn(66L);
+        when(httpRequest.getHeader(anyString())).thenReturn(null);
+        when(httpRequest.getRemoteAddr()).thenReturn("127.0.0.1");
+        when(deepSeekChatService.chat(anyString(), anyString(), anyString(), eq(66L)))
+                .thenReturn(legacyAnswer("旧链路答案"));
+
+        controller.chat(req("宿舍有空调吗"), httpRequest, principal);
+
+        verify(deepSeekChatService, never())
+                .recordHistory(any(), anyString(), anyString(), anyString(), any());
+    }
+
     // ==================== 回归：降级 + 已有落库步骤 ====================
 
     @Test

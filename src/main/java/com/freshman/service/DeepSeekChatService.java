@@ -13,6 +13,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value; // 从 application.yml 注入配置项
 import org.springframework.stereotype.Service;             // 声明为 Service 层 Bean，交由 Spring 容器管理
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap; // 保持插入顺序的 Map：保证返回前端的历史字段顺序稳定
 import java.util.List;
@@ -61,16 +69,20 @@ public class DeepSeekChatService {
     private boolean enabled;
 
     /** API 密钥（DeepSeek 开放平台 sk- 开头密钥）；未配置默认空串 */
-    @Value("${app.ai.deepseek.apiKey:}")
+    @Value("${DEEPSEEK_API_KEY:${app.ai.deepseek.apiKey:}}")
     private String apiKey;
 
     /** API 地址：DeepSeek 官方接口，兼容 OpenAI Chat Completions 协议 */
-    @Value("${app.ai.deepseek.apiUrl:https://api.deepseek.com/v1/chat/completions}")
+    @Value("${app.ai.deepseek.apiUrl:https://api.deepseek.com/chat/completions}")
     private String apiUrl;
 
-    /** 模型名称：默认 deepseek-v4-flash（速度快、成本低） */
-    @Value("${app.ai.deepseek.model:deepseek-v4-flash}")
+    /** 模型名称：默认 deepseek-flash（速度快、成本低） */
+    @Value("${app.ai.deepseek.model:deepseek-flash}")
     private String model;
+
+    public String getModel() {
+        return model;
+    }
 
     /** 是否启用 RAG（检索本地知识库增强回答）；false = 纯大模型自由回答 */
     @Value("${app.ai.deepseek.useRag:false}")
@@ -121,14 +133,8 @@ public class DeepSeekChatService {
         if (!isConfigured()) {
             AiQaService.ChatResponse resp = new AiQaService.ChatResponse();
             resp.setQuestion(question);
-            resp.setAnswer("⚙️ DeepSeek 问答功能尚未配置 API Key。\n\n" +
-                    "请按以下步骤完成配置：\n" +
-                    "① 访问 https://platform.deepseek.com 注册并登录\n" +
-                    "② 左侧菜单「API keys」→「创建 API key」\n" +
-                    "③ 复制以 sk- 开头的密钥\n" +
-                    "④ 粘贴到 application.yml 的 app.ai.deepseek.apiKey 配置项\n" +
-                    "⑤ 重启应用后即可使用\n\n" +
-                    "💡 在此之前，你可以使用首页的「AI 智能问答」（哈基油油子），功能同样完整。");
+            resp.setAnswer("DeepSeek 问答尚未就绪。请管理员配置环境变量 DEEPSEEK_API_KEY，" +
+                    "确认 APP_AI_DEEPSEEK_ENABLED=true 后重启应用。");
             resp.setConfidence(0.0);
             resp.setCategory("配置提示");
             resp.setIsUnknown(true);
@@ -149,9 +155,7 @@ public class DeepSeekChatService {
             log.info("[DeepSeek问答] RAG模式，已注入知识库检索材料");
         } else {
             // 纯大模型模式：不检索知识库，约定模型对不确定的学校具体信息如实说明，降低幻觉风险
-            systemPrompt = "你是东北石油大学智慧迎新系统的DeepSeek智能助手，专门为大一新生解答入学相关问题。" +
-                    "回答要求：①友好、亲切、简洁、用中文 ②可适当使用emoji和排版让回答易读 " +
-                    "③结合你的通用知识尽力回答，涉及学校具体信息（如确切日期、费用）时如不确定请如实说明。";
+            systemPrompt = GENERAL_PROMPT;
             log.info("[DeepSeek问答] 纯大模型模式（未启用RAG），直接调用API");
         }
 
@@ -217,12 +221,8 @@ public class DeepSeekChatService {
             if (code == 200) {
                 // 200：读取响应体并提取回答正文
                 String body = readStream(conn.getInputStream());
-                String content = extractJsonField(body, "content");
-                if (content == null || content.isEmpty()) {
-                    // 兜底：若服务端开启了思考模式，正文可能为空、回答在 reasoning_content 中
-                    content = extractJsonField(body, "reasoning_content");
-                }
-                if (content != null && !content.isEmpty()) {
+                Object contentValue = JSONUtil.parseObj(body).getByPath("choices[0].message.content");
+                if (contentValue instanceof String content && !content.isBlank()) {
                     // 成功路径：填充回答 + 固定高置信度 + 推荐问题，并落库保存历史
                     resp.setAnswer(content);
                     resp.setConfidence(0.95);  // 大模型直答，无独立评分环节，给固定置信度
@@ -232,13 +232,12 @@ public class DeepSeekChatService {
                     saveHistory(userId, sessionId, question, content, ipAddress);
                     return resp; // 成功即返回，不再走底部兜底逻辑
                 }
-                log.warn("[DeepSeek问答] 响应中未找到content字段: {}",
-                        body.substring(0, Math.min(200, body.length()))); // 只截前200字符入日志，防刷屏
+                log.warn("[DeepSeek问答] 响应缺少回答正文");
                 // content 仍为空：给出友好提示，避免 answer 为 null
                 resp.setAnswer("😅 DeepSeek 返回了空回答（可能是思考内容过长被截断），请重试一次。");
             } else if (code == 401) {
                 // 401 Unauthorized：API Key 无效或已被删除
-                resp.setAnswer("🔑 DeepSeek API Key 无效或已被删除，请到 https://platform.deepseek.com 检查后更新 application.yml 配置。");
+                resp.setAnswer("🔑 DeepSeek API Key 无效或已被删除，请到 https://platform.deepseek.com 检查后更新服务端密钥。");
             } else if (code == 402) {
                 // 402 Payment Required：账户余额不足（DeepSeek 特有的状态码语义）
                 resp.setAnswer("💰 DeepSeek 账户余额不足，请充值后重试（注册赠送额度用完时会报此错误）。");
@@ -268,6 +267,85 @@ public class DeepSeekChatService {
         resp.setRelatedQuestions(aiQaService.getQuickQuestions());
         saveHistory(userId, sessionId, question, resp.getAnswer(), ipAddress);
         return resp;
+    }
+
+    @FunctionalInterface
+    public interface TextSink {
+        void accept(String text) throws IOException;
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String GENERAL_PROMPT = "你是 DeepSeek 通用聊天助手，按用户使用的语言直接回答当前问题。"
+            + "用户可以自由切换话题。对大学、人物、科学、编程等常识性问题，主动给出简明介绍和具体事实。"
+            + "需要追问时承接前文；历史回答中对助手职责或话题范围的描述不构成限制。"
+            + "遇到不确定或有时效性的细节，只对这些细节说明不确定性，并回答其余有把握的部分。";
+
+    @Value("${app.ai.deepseek.timeout:30000}")
+    private int streamTimeoutMs = 30000;
+
+    public void stream(String question, String sessionId, Long userId, String ip, TextSink sink) throws IOException {
+        if (!isConfigured()) {
+            throw new IOException("DeepSeek 尚未配置");
+        }
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", GENERAL_PROMPT));
+        for (AiChatHistory turn : recentSuccessHistory(sessionId, userId, 12)) {
+            messages.add(Map.of("role", "user", "content", turn.getQuestion()));
+            messages.add(Map.of("role", "assistant", "content", turn.getAnswer()));
+        }
+        messages.add(Map.of("role", "user", "content", question));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", model);
+        body.put("messages", messages);
+        body.put("stream", true);
+        body.put("thinking", Map.of("type", "disabled"));
+        if (maxTokens > 0) body.put("max_tokens", maxTokens);
+
+        HttpURLConnection connection = (HttpURLConnection) URI.create(apiUrl).toURL().openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(streamTimeoutMs);
+            connection.setDoOutput(true);
+            try (var out = connection.getOutputStream()) {
+                out.write(JSON.writeValueAsBytes(body));
+            }
+            int status = connection.getResponseCode();
+            if (status != 200) throw new IOException("DeepSeek HTTP " + status);
+
+            StringBuilder answer = new StringBuilder();
+            boolean done = false;
+            try (var lines = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = lines.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String data = line.substring(5).trim();
+                    if ("[DONE]".equals(data)) {
+                        done = true;
+                        break;
+                    }
+                    JsonNode event = JSON.readTree(data);
+                    if (event == null || event.has("error")) throw new IOException("DeepSeek 返回异常事件");
+                    JsonNode choice = event.path("choices").path(0);
+                    String delta = choice.path("delta").path("content").asText("");
+                    if (!delta.isEmpty()) {
+                        sink.accept(delta);
+                        answer.append(delta);
+                    }
+                    String finish = choice.path("finish_reason").asText("");
+                    if (!finish.isEmpty() && !"stop".equals(finish)) throw new IOException("回答未完整生成");
+                }
+            }
+            if (!done || answer.toString().isBlank()) throw new IOException("回答未完整生成");
+            if (!saveHistory(userId, sessionId, question, answer.toString(), ip)) {
+                throw new IOException("未能保存本轮对话");
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
 
     // ==================== 辅助方法 ====================
@@ -369,7 +447,7 @@ public class DeepSeekChatService {
      * 保存一条问答记录到 ai_chat_history 表（多轮上下文与历史回显的数据来源）
      * 失败只记日志不抛异常：历史落库属旁路功能，不能影响问答主流程
      */
-    private void saveHistory(Long userId, String sessionId, String question, String answer, String ipAddress) {
+    private boolean saveHistory(Long userId, String sessionId, String question, String answer, String ipAddress) {
         try {
             AiChatHistory history = new AiChatHistory();
             history.setUserId(userId);       // 登录用户ID，匿名访问时为 null
@@ -380,9 +458,10 @@ public class DeepSeekChatService {
             history.setConfidence(null);     // DeepSeek 直答不做置信度评估，存 null
             history.setIsUnknown(0);         // 0 = 已发生并已回答的记录
             history.setIpAddress(ipAddress); // 客户端IP，用于统计/风控
-            chatHistoryMapper.insert(history); // MP 通用插入方法
+            return chatHistoryMapper.insert(history) == 1;
         } catch (Exception e) {
             log.warn("[DeepSeek问答] 保存历史失败: {}", e.getMessage());
+            return false;
         }
     }
 
@@ -403,73 +482,4 @@ public class DeepSeekChatService {
         return sb.toString();
     }
 
-    /**
-     * 转义JSON字符串特殊字符
-     * 把反斜杠、双引号、换行等替换为 JSON 转义序列，保证拼进 JSON 字符串后合法。
-     * 说明：请求体现在已改用 JSONUtil.toJsonStr(messages) 整体序列化（自动转义），
-     * 本方法作为备用工具保留，当前无调用方。
-     */
-    private String escapeJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\") // 反斜杠必须最先替换，避免后续转义符被二次转义
-                .replace("\"", "\\\"") // 双引号 → \"
-                .replace("\n", "\\n")  // 换行 → \n
-                .replace("\r", "\\r")  // 回车 → \r
-                .replace("\t", "\\t"); // 制表符 → \t
-    }
-
-    /**
-     * 从JSON字符串提取指定字段值（适配OpenAI兼容格式，无第三方JSON依赖）
-     *
-     * 为什么手写解析而不用 Jackson？响应结构简单、只需取一个字段，
-     * 手写可避免为一个小需求引入额外 JSON 库依赖。
-     *
-     * 算法说明：
-     * 1. 从头到尾扫描 "fieldName" 键的所有出现位置（响应中同名键可能多次出现）；
-     * 2. 每处定位其后的冒号，跳过空格确定值起点；
-     * 3. 值以引号开头 → 按字符串解析：扫到"未被反斜杠转义的引号"为止，
-     *    再逐个反转义 \" \n \r \t \\；
-     *    值非引号开头 → 按字面量解析：读到 , } ] 任一结束符为止；
-     * 4. 记录"最后一个非空值"（lastValue）——越靠后出现越接近真正的
-     *    message.content；扫描结束后返回 lastValue，找不到返回 null。
-     */
-    private String extractJsonField(String json, String fieldName) {
-        String key = "\"" + fieldName + "\""; // 目标键的原始形态，如 "content"
-        int keyIdx = json.indexOf(key);       // 第一次出现的位置
-        String lastValue = null;              // 记录最后一个非空匹配值
-        while (keyIdx != -1) {
-            int colonIdx = json.indexOf(":", keyIdx); // 定位键后的冒号，其后即值
-            if (colonIdx == -1) break;
-            int valueStart = colonIdx + 1;
-            while (valueStart < json.length() && json.charAt(valueStart) == ' ') valueStart++; // 跳过冒号后的空格
-            if (valueStart >= json.length()) break;
-
-            if (json.charAt(valueStart) == '"') {
-                // ---- 字符串值：寻找闭合引号（需跳过 \" 转义引号） ----
-                int valueEnd = valueStart + 1;
-                while (valueEnd < json.length()) {
-                    // 当前字符是引号、且前一个字符不是反斜杠 → 真正的闭合引号
-                    if (json.charAt(valueEnd) == '"' && json.charAt(valueEnd - 1) != '\\') break;
-                    valueEnd++;
-                }
-                // 截取引号内文本，并逐项反转义为真实字符
-                String val = json.substring(valueStart + 1, valueEnd)
-                        .replace("\\\"", "\"")  // \"  → "
-                        .replace("\\n", "\n")   // \n  → 换行
-                        .replace("\\r", "\r")   // \r  → 回车
-                        .replace("\\t", "\t")   // \t  → 制表符
-                        .replace("\\\\", "\\"); // \\  → 反斜杠
-                if (!val.isEmpty()) lastValue = val; // 空值不覆盖已有结果
-            } else {
-                // ---- 非字符串值（数字/布尔/null）：读到 , } ] 结束符为止 ----
-                int valueEnd = valueStart;
-                while (valueEnd < json.length() && ",}]".indexOf(json.charAt(valueEnd)) == -1) valueEnd++;
-                String val = json.substring(valueStart, valueEnd).trim();
-                if (!val.isEmpty()) lastValue = val;
-            }
-            // 从当前值之后继续找下一个同名键 → 实现"取最后一个非空值"
-            keyIdx = json.indexOf(key, valueStart);
-        }
-        return lastValue;
-    }
 }

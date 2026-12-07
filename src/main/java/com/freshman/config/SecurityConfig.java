@@ -3,8 +3,11 @@ package com.freshman.config;
 import com.freshman.entity.User;
 import com.freshman.mapper.UserMapper;
 import com.freshman.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -13,6 +16,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,6 +37,12 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+
+    /** 随机管理员密码字符集：去掉 0/O/1/l 等易混字符，方便从日志里抄 */
+    private static final String PASSWORD_CHARS =
+            "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     /**
      * 密码编码器Bean
@@ -59,11 +69,17 @@ public class SecurityConfig {
             // ---------- 请求授权配置 ----------
             .authorizeHttpRequests(auth -> auth
                 // 静态资源（CSS、JS、图片等） — 允许所有人访问
-                .requestMatchers("/css/**", "/js/**", "/images/**", "/webjars/**", "/vendor/**").permitAll()
+                // /uploads/** 是后台管理员上传的新闻图片等，公网访客也要能看到，否则图片会 302 到登录页
+                .requestMatchers("/css/**", "/js/**", "/images/**", "/webjars/**", "/vendor/**",
+                        "/uploads/**").permitAll()
                 // H2数据库控制台 — 开发调试用，允许所有人访问
                 .requestMatchers("/h2-console/**").permitAll()
                 // 公开页面 — 无需登录即可访问
-                .requestMatchers("/", "/login", "/register", "/about").permitAll()
+                // /forgot-password 与 /forgot-password/send-code 必须在 permitAll 内：
+                // 忘记密码的用户按定义就是登不进来的人，
+                // 若落到下方 .anyRequest().authenticated() 会被弹回登录页，功能直接不可用
+                .requestMatchers("/", "/login", "/register", "/about",
+                        "/forgot-password", "/forgot-password/**").permitAll()
                 // 校园导览、迎新指南、校园生活模块 — 允许访客浏览
                 .requestMatchers("/campus/**", "/guide/**", "/life/**").permitAll()
                 // AI 问答 — 登录即可使用（学生/老师/管理员）
@@ -120,13 +136,32 @@ public class SecurityConfig {
     @Bean
     public UserDetailsService userDetailsService(UserService userService,
                                                   com.freshman.mapper.UserRoleMapper userRoleMapper,
-                                                  com.freshman.mapper.RoleMapper roleMapper) {
+                                                  com.freshman.mapper.RoleMapper roleMapper,
+                                                  Environment environment) {
+        // 内置管理员账号（保留一个默认管理员，防止数据库中管理员被误删后无法登录后台）。
+        // 用户名/密码均可由环境变量覆盖：APP_ADMIN_USERNAME / APP_ADMIN_PASSWORD。
+        // 生产环境若把密码留空，会生成随机密码并打印到启动日志，避免 admin/admin123 直接被登录。
+        String adminUsername = environment.getProperty("app.admin.username", "admin");
+        String configuredPassword = environment.getProperty("app.admin.password", "");
+        final String adminPassword;
+        if (configuredPassword == null || configuredPassword.isBlank()) {
+            adminPassword = randomPassword(20);
+            log.warn("================================================================");
+            log.warn(" 未配置 app.admin.password，已生成本次启动的随机管理员密码");
+            log.warn(" 管理员用户名：{}", adminUsername);
+            log.warn(" 管理员密码  ：{}", adminPassword);
+            log.warn(" 请把 APP_ADMIN_PASSWORD 写入 .env 后重启服务以固定密码");
+            log.warn("================================================================");
+        } else {
+            adminPassword = configuredPassword;
+        }
+        final String adminPasswordHash = passwordEncoder().encode(adminPassword);
+
         return username -> {
-            // 内置管理员账号（保留一个默认管理员，防止数据库中管理员被误删后无法登录后台）
-            if ("admin".equals(username)) {
+            if (adminUsername.equals(username)) {
                 return new org.springframework.security.core.userdetails.User(
-                    "admin",
-                    passwordEncoder().encode("admin123"),
+                    adminUsername,
+                    adminPasswordHash,
                     Collections.singletonList(new SimpleGrantedAuthority("ROLE_ADMIN"))
                 );
             }
@@ -160,5 +195,15 @@ public class SecurityConfig {
                 authorities
             );
         };
+    }
+
+    /** 生成随机密码（用于未配置 APP_ADMIN_PASSWORD 时的兜底） */
+    private static String randomPassword(int length) {
+        SecureRandom random = new SecureRandom();
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(PASSWORD_CHARS.charAt(random.nextInt(PASSWORD_CHARS.length())));
+        }
+        return sb.toString();
     }
 }

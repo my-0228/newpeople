@@ -33,13 +33,13 @@ public class OpenAiCompatibleDeepSeekClient implements DeepSeekClient {
     @Value("${app.ai.deepseek.enabled:false}")
     private boolean enabled;
 
-    @Value("${app.ai.deepseek.apiKey:}")
+    @Value("${DEEPSEEK_API_KEY:${app.ai.deepseek.apiKey:}}")
     private String apiKey;
 
-    @Value("${app.ai.deepseek.apiUrl:https://api.deepseek.com/v1/chat/completions}")
+    @Value("${app.ai.deepseek.apiUrl:https://api.deepseek.com/chat/completions}")
     private String apiUrl;
 
-    @Value("${app.ai.deepseek.model:deepseek-v4-flash}")
+    @Value("${app.ai.deepseek.model:deepseek-flash}")
     private String model;
 
     @Value("${app.ai.deepseek.timeout:30000}")
@@ -121,6 +121,10 @@ public class OpenAiCompatibleDeepSeekClient implements DeepSeekClient {
                     calls.add(new ChatTurn.ToolCall(tc.getStr("id"), fn.getStr("name"),
                             fn.getStr("arguments")));
                 }
+            }
+
+            if (calls.isEmpty() && (content == null || content.isBlank())) {
+                return ChatTurn.fail("DeepSeek 返回了空回答");
             }
 
             int tokens = 0;

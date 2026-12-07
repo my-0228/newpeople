@@ -245,16 +245,12 @@
                     <div class="bot-avatar">🐳</div>
                     <div class="header-info">
                         <h6>🐳 DeepSeek 助手</h6>
-                        <small id="mode-desc">工具调用型 Agent · 按需调用检索/校园数据/路线等只读工具</small>
+                        <small>通用聊天 · 可继续追问</small>
                     </div>
                     <div class="ms-auto d-flex align-items-center gap-2">
-                        <span class="badge bg-light text-primary" id="mode-badge" title="当前问答模式">
-                            <i class="bi bi-cpu"></i>
-                            <span id="mode-text">模式检测中…</span>
-                        </span>
                         <span class="badge bg-light text-primary">
                             <i class="bi bi-hdd-network"></i>
-                            <span id="model-name">deepseek-v4-flash</span>
+                            <span id="model-name" th:text="${deepSeekModel}">DeepSeek</span>
                         </span>
                         <button class="btn btn-sm btn-light" onclick="clearConversation()"
                                 title="清空当前对话，开始新会话">
@@ -264,11 +260,10 @@
                 </div>
 
                 <!-- 配置提示横幅（未配置apiKey时显示） -->
-                <div class="config-banner hidden" id="configBanner">
-                    ⚠️ DeepSeek API Key 尚未配置：请设置环境变量
-                    <b>DEEPSEEK_API_KEY</b> 后重启应用
+                <div th:if="${!configured}" class="config-banner" id="configBanner">
+                    ⚠️ DeepSeek 尚未就绪：请管理员设置环境变量
+                    <b>DEEPSEEK_API_KEY</b>，确认 <b>APP_AI_DEEPSEEK_ENABLED=true</b> 后重启应用
                     （获取地址：<a href="https://platform.deepseek.com" target="_blank">platform.deepseek.com</a>）。
-                    当前发送的问题会返回配置引导，不会报错。
                 </div>
 
                 <!-- 消息列表 -->
@@ -279,11 +274,7 @@
                         <div>
                             <div class="msg-bubble">
                                 <strong>👋 你好！我是 DeepSeek 助手</strong><br><br>
-                                我由 DeepSeek 大模型驱动，并结合学校知识库为你提供准确回答：<br>
-                                📋 <b>报到流程</b> · 🎖️ <b>军训安排</b> · 🏠 <b>宿舍条件</b> · 💰 <b>学费缴费</b><br>
-                                🎓 <b>奖学金</b> · 🎯 <b>社团活动</b> · 🍽️ <b>校园生活</b> · 📚 <b>更多...</b><br><br>
-                                请直接输入你的问题！<br>
-                                <small class="text-muted">💡 也可以点击右侧的快捷提问~</small>
+                                可以请我解释概念、修改文字或分析代码，也可以接着上一条回答追问。
                             </div>
                         </div>
                     </div>
@@ -293,14 +284,14 @@
                 <div class="chat-input-area">
                     <div class="input-group">
                         <input type="text" class="form-control" id="questionInput"
-                               placeholder="输入你的问题，如：军训多长时间？"
+                               maxlength="16000" placeholder="向 DeepSeek 提问…"
                                autocomplete="off" autofocus>
                         <button class="btn btn-send" id="sendBtn" onclick="sendMessage()">
                             <i class="bi bi-send-fill"></i> 发送
                         </button>
                     </div>
                     <div class="text-muted mt-2 small text-center">
-                        按 <kbd>Enter</kbd> 发送 · DeepSeek 大模型 + 本地知识库双重保障
+                        按 <kbd>Enter</kbd> 发送
                     </div>
                 </div>
             </div>
@@ -309,30 +300,10 @@
             <div class="chat-sidebar">
                 <!-- 快捷提问 -->
                 <h6><i class="bi bi-lightning-charge-fill text-warning"></i> 快捷提问</h6>
-                <div id="quickQuestionsList">
-                    <a class="quick-question-item" th:each="q : ${quickQuestions}"
-                       th:text="${q}" onclick="quickAsk(this.textContent)"></a>
-                </div>
-
-                <hr>
-
-                <!-- 热门问题 -->
-                <h6><i class="bi bi-fire text-danger"></i> 热门问题</h6>
-                <div id="hotQuestionsList">
-                    <a class="quick-question-item" th:each="q : ${hotQuestions}"
-                       th:text="${q}" onclick="quickAsk(this.textContent)"
-                       style="font-size:0.85rem;"></a>
-                </div>
-
-                <hr>
-
-                <!-- 与哈基油油子的区别说明 -->
-                <div class="alert alert-primary small mb-0">
-                    <i class="bi bi-info-circle"></i>
-                    <strong>DeepSeek 问答 vs AI 智能问答</strong><br>
-                    本页面由 <b>DeepSeek 大模型</b>直接回答，语言更自然流畅；<br>
-                    「AI 智能问答」优先使用本地引擎，离线可用。<br>
-                    两者共享同一套学校知识库。
+                <div>
+                    <button type="button" class="quick-question-item" onclick="quickAsk(this.textContent)">举例解释什么是递归</button>
+                    <button type="button" class="quick-question-item" onclick="quickAsk(this.textContent)">帮我起草一封求职邮件</button>
+                    <button type="button" class="quick-question-item" onclick="quickAsk(this.textContent)">怎样安排一次短途旅行？</button>
                 </div>
             </div>
         </div>
@@ -354,7 +325,8 @@
         const CURRENT_USER = /*[[${currentUser}]]*/ '';
 
         // 会话ID持久化：存 localStorage，跳转页面/刷新后返回仍可恢复上下文
-        const SESSION_KEY = 'deepseek_session_id::' + CURRENT_USER;
+        // 通用聊天单独保存会话，避免把旧校园助手的回答带入模型上下文。
+        const SESSION_KEY = 'deepseek_general_session_id::' + CURRENT_USER;
         let sessionId = localStorage.getItem(SESSION_KEY);
         if (!sessionId) {
             sessionId = generateUUID();
@@ -369,30 +341,6 @@
                 return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
             });
         }
-
-        // 查询配置状态：未配置时显示提示横幅；同时显示当前实际生效的问答模式
-        fetch('/api/deepseek/status')
-            .then(r => r.json())
-            .then(res => {
-                if (res.code !== 200 || !res.data) return;
-                if (!res.data.configured) {
-                    document.getElementById('configBanner').classList.remove('hidden');
-                }
-                const badge = document.getElementById('mode-badge');
-                const text = document.getElementById('mode-text');
-                const desc = document.getElementById('mode-desc');
-                if (res.data.agentEnabled) {
-                    text.textContent = 'Agent 模式 · ' + (res.data.toolCount || 0) + ' 个工具';
-                    badge.title = '已注册工具：' + (res.data.tools || []).join('、');
-                    desc.textContent = '工具调用型 Agent · 按需调用'
-                        + (res.data.tools || []).join(' / ') + ' 等只读工具';
-                } else {
-                    text.textContent = '基础模式（Agent 已关闭）';
-                    badge.classList.remove('text-primary');
-                    badge.classList.add('text-secondary');
-                    desc.textContent = 'DeepSeek 大模型直答 · Agent 工具调用已在配置中关闭';
-                }
-            }).catch(() => {});
 
         // Enter 键发送
         questionInput.addEventListener('keydown', function(e) {
@@ -410,194 +358,97 @@
         }
 
         // 发送消息
-        function sendMessage() {
+        async function sendMessage() {
             const question = questionInput.value.trim();
             if (!question || isWaiting) return;
-
-            questionInput.value = '';
-            questionInput.focus();
-
-            appendMessage('user', question);
-            scrollToBottom();
-
-            const typingMsg = showTyping();
-            scrollToBottom();
-
             isWaiting = true;
             sendBtn.disabled = true;
-
-            // 调用 DeepSeek API
-            fetch('/api/deepseek/chat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    question: question,
-                    sessionId: sessionId
-                })
-            })
-            .then(response => response.json())
-            .then(result => {
-                removeTyping(typingMsg);
-                if (result.code === 200 && result.data) {
-                    const data = result.data;
-                    let meta = '<span class="badge bg-primary me-1">DeepSeek</span>';
-                    // Agent 模式标识：有工具调用轨迹即为 Agent 模式
-                    if (data.steps && data.steps.length > 0) {
-                        meta += '<span class="badge bg-success me-1">Agent · '
-                                + data.steps.length + ' 次工具调用</span>';
-                    }
-                    if (data.degraded) {
-                        meta += '<span class="badge bg-secondary me-1">未启用工具（降级）</span>';
-                    }
-                    if (data.isUnknown) {
-                        meta = '<span class="badge bg-warning">需要配置或异常</span>';
-                    }
-                    appendMessage('bot', data.answer, meta, data.isUnknown, data.steps, data.citations);
-                } else {
-                    appendMessage('bot', '抱歉，DeepSeek 服务暂时不可用，请稍后再试。\n\n错误信息：' + (result.message || '未知错误'),
-                        '<span class="badge bg-danger">服务异常</span>', true);
+            questionInput.value = '';
+            appendMessage('user', question);
+            const bubble = appendMessage('bot', '正在等待回答…');
+            let hasText = false;
+            let complete = false;
+            let reader;
+            try {
+                const response = await fetch('/api/deepseek/stream', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question, sessionId })
+                });
+                if (!response.ok || !response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
+                    throw new Error('无法开始对话，请检查登录状态或稍后重试。');
                 }
-                scrollToBottom();
-            })
-            .catch(error => {
-                removeTyping(typingMsg);
-                appendMessage('bot', '网络请求失败，请检查网络连接后重试。',
-                    '<span class="badge bg-danger">网络异常</span>', true);
-                scrollToBottom();
-            })
-            .finally(() => {
+                reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+                let pending = '';
+                while (true) {
+                    const chunk = await reader.read();
+                    if (chunk.done) break;
+                    pending += chunk.value;
+                    const lines = pending.split('\n');
+                    pending = lines.pop();
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        const event = JSON.parse(line);
+                        if (event.type === 'error') throw new Error(event.value);
+                        if (event.type === 'done') complete = true;
+                        if (event.type === 'text') {
+                            if (!hasText) bubble.textContent = '';
+                            hasText = true;
+                            bubble.append(document.createTextNode(event.value));
+                            scrollToBottom();
+                        }
+                    }
+                }
+                if (!complete) throw new Error('连接中断，回答未完成。');
+            } catch (error) {
+                if (!hasText) bubble.textContent = '';
+                bubble.append(document.createTextNode((hasText ? '\n' : '') + error.message));
+            } finally {
+                if (reader) reader.releaseLock();
                 isWaiting = false;
                 sendBtn.disabled = false;
                 questionInput.focus();
-            });
-        }
-
-        // 添加消息到聊天区域
-        // appendMessage(type, content, meta, isUnknown, steps, citations)
-        // steps：Agent 工具调用轨迹；citations：引用来源（均可选）
-        function appendMessage(type, content, meta, isUnknown, steps, citations) {
-            const msgDiv = document.createElement('div');
-            msgDiv.className = 'message ' + type;
-
-            const avatarIcon = type === 'user' ? '👤' : '🐳';
-
-            let bubbleClass = 'msg-bubble';
-            let bubbleStyle = '';
-            if (isUnknown) {
-                bubbleClass += ' border-warning';
-                bubbleStyle = 'background:#fff8e1;';
-            }
-
-            msgDiv.innerHTML = `
-                <div class="msg-avatar">${avatarIcon}</div>
-                <div style="min-width:0;max-width:100%;">
-                    <div class="${bubbleClass}" style="${bubbleStyle}">${escapeHtml(content)}</div>
-                    ${buildTrace(steps)}
-                    ${buildCitations(citations)}
-                    ${meta ? `<div class="msg-meta">${meta}</div>` : ''}
-                </div>
-            `;
-            chatMessages.appendChild(msgDiv);
-            return msgDiv;
-        }
-
-        // 工具调用轨迹卡片（Agent 的"证据"）：每步一行，失败的步骤标红
-        function buildTrace(steps) {
-            if (!steps || steps.length === 0) return '';
-            const rows = steps.map((s, i) => {
-                const bad = s.status !== 'success';
-                const color = bad ? '#dc3545' : '#198754';
-                const args = s.arguments ? escapeHtml(String(s.arguments)) : '';
-                const digest = s.resultDigest ? escapeHtml(String(s.resultDigest)) : '';
-                return `<li style="margin-bottom:6px;">
-                    <span style="color:${color};">${bad ? '✗' : '✓'}</span>
-                    <b>${escapeHtml(s.toolName || '')}</b>(${args})
-                    <span style="color:#6c757d;font-size:12px;">${s.durationMs != null ? s.durationMs + 'ms' : ''} · ${escapeHtml(s.status || '')}</span>
-                    ${digest ? `<div style="color:#6c757d;font-size:12px;margin-top:2px;">${digest}</div>` : ''}
-                </li>`;
-            }).join('');
-            return `<details style="margin-top:6px;font-size:13px;">
-                        <summary style="cursor:pointer;color:#4D6BFE;">🔧 工具调用轨迹（${steps.length}）</summary>
-                        <ol style="margin:6px 0 0 18px;padding:0;">${rows}</ol>
-                    </details>`;
-        }
-
-        // 引用来源（可点击跳转原页面）
-        function buildCitations(citations) {
-            if (!citations || citations.length === 0) return '';
-            const items = citations.map(c => {
-                const title = escapeHtml(c.title || c.sourceType || '知识库');
-                const head = c.urlPath
-                    ? `<a href="${escapeHtml(c.urlPath)}" target="_blank" rel="noopener">${title}</a>`
-                    : `<span>${title}</span>`;
-                const snippet = c.snippet
-                    ? `<div style="color:#6c757d;font-size:12px;margin-top:2px;">${escapeHtml(c.snippet)}</div>`
-                    : '';
-                return `<li style="margin-bottom:6px;">${head}${snippet}</li>`;
-            }).join('');
-            return `<details style="margin-top:6px;font-size:13px;">
-                        <summary style="cursor:pointer;color:#4D6BFE;">📚 参考来源（${citations.length}）</summary>
-                        <ol style="margin:6px 0 0 18px;padding:0;">${items}</ol>
-                    </details>`;
-        }
-
-        // 显示打字动画指示器
-        function showTyping() {
-            const msgDiv = document.createElement('div');
-            msgDiv.className = 'message bot';
-            msgDiv.id = 'typingIndicator';
-            msgDiv.innerHTML = `
-                <div class="msg-avatar">🐳</div>
-                <div>
-                    <div class="msg-bubble">
-                        <div class="typing-indicator">
-                            <span></span><span></span><span></span>
-                        </div>
-                    </div>
-                </div>
-            `;
-            chatMessages.appendChild(msgDiv);
-            return msgDiv;
-        }
-
-        // 移除打字指示器
-        function removeTyping(msgDiv) {
-            if (msgDiv && msgDiv.parentNode) {
-                msgDiv.parentNode.removeChild(msgDiv);
+                scrollToBottom();
             }
         }
 
-        // 滚动到底部
+        function appendMessage(type, text) {
+            const row = document.createElement('div');
+            row.className = 'message ' + type;
+            const avatar = document.createElement('div');
+            avatar.className = 'msg-avatar';
+            avatar.textContent = type === 'user' ? '👤' : '🐳';
+            const bubble = document.createElement('div');
+            bubble.className = 'msg-bubble';
+            bubble.textContent = text;
+            row.append(avatar, bubble);
+            chatMessages.appendChild(row);
+            scrollToBottom();
+            return bubble;
+        }
+
         function scrollToBottom() {
-            setTimeout(() => {
-                chatMessages.scrollTop = chatMessages.scrollHeight;
-            }, 100);
-        }
-
-        // HTML转义
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+            chatMessages.scrollTop = chatMessages.scrollHeight;
         }
 
         // 页面加载完成后：恢复历史记录 + 聚焦输入框
         document.addEventListener('DOMContentLoaded', function() {
-            loadHistory();
+            isWaiting = true;
+            sendBtn.disabled = true;
+            loadHistory().finally(() => { isWaiting = false; sendBtn.disabled = false; });
             questionInput.focus();
             scrollToBottom();
         });
 
         // 从后端恢复本会话的历史聊天记录（跳转页面后返回仍可见）
         function loadHistory() {
-            fetch('/api/deepseek/history?sessionId=' + encodeURIComponent(sessionId))
+            return fetch('/api/deepseek/history?sessionId=' + encodeURIComponent(sessionId))
                 .then(r => r.json())
                 .then(res => {
                     if (res.code === 200 && res.data && res.data.messages) {
                         res.data.messages.forEach(m => {
                             appendMessage('user', m.question);
-                            appendMessage('bot', m.answer,
-                                '<span class="badge bg-secondary">历史消息</span>', false);
+                            appendMessage('bot', m.answer);
                         });
                         if (res.data.messages.length > 0) scrollToBottom();
                     }
@@ -606,6 +457,7 @@
 
         // 清空对话：换新会话ID，界面只保留欢迎消息
         function clearConversation() {
+            if (isWaiting) return;
             sessionId = generateUUID();
             localStorage.setItem(SESSION_KEY, sessionId);
             const msgs = chatMessages.querySelectorAll('.message');

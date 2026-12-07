@@ -1,5 +1,6 @@
 package com.freshman.rag.llm;
 
+import com.freshman.agent.llm.DeepSeekClient;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -32,6 +33,15 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleLlmClient.class);
 
+    private final DeepSeekClient deepSeek;
+
+    public OpenAiCompatibleLlmClient(DeepSeekClient deepSeek) {
+        this.deepSeek = deepSeek;
+    }
+
+    @Value("${app.ai.llm.provider:custom}")
+    private String provider;
+
     @Value("${app.ai.llm.enabled:false}")
     private boolean enabled;
 
@@ -55,6 +65,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
     @Override
     public boolean isConfigured() {
+        if ("deepseek".equalsIgnoreCase(provider)) return enabled && deepSeek.isConfigured();
         return enabled && apiKey != null && !apiKey.trim().isEmpty()
                 && apiUrl != null && !apiUrl.isBlank();
     }
@@ -70,6 +81,13 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
             List<Map<String, String>> messages = List.of(
                     Map.of("role", "system", "content", systemPrompt),
                     Map.of("role", "user", "content", userMessage));
+            if ("deepseek".equalsIgnoreCase(provider)) {
+                var turn = deepSeek.chat(List.of(Map.of("role", "system", "content", systemPrompt),
+                        Map.of("role", "user", "content", userMessage)), null);
+                long elapsed = System.currentTimeMillis() - start;
+                return turn.failed() ? LlmResult.fail(turn.error(), elapsed)
+                        : LlmResult.ok(turn.content(), turn.totalTokens(), elapsed);
+            }
             JSONObject body = new JSONObject()
                     .set("model", model)
                     .set("messages", messages)

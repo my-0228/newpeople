@@ -1,2 +1,12 @@
 # 项目排除路径
 /target/
+
+# 部署时生成的本地密钥文件（含数据库/管理员/API 密钥，绝不提交）
+deploy/.env
+
+# 运行时目录
+/uploads/
+/logs/
+*.log
+
+/config/application.properties

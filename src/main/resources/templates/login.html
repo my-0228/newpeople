@@ -45,6 +45,7 @@
                                 <div class="input-group">
                                     <span class="input-group-text"><i class="bi bi-person"></i></span>
                                     <input type="text" class="form-control" id="username" name="username"
+                                           th:value="${resetUsername}"
                                            placeholder="请输入用户名" required autofocus>
                                 </div>
                             </div>
@@ -63,6 +64,11 @@
                             </div>
                         </form>
                         <div class="text-center">
+                            <a th:href="@{/forgot-password}" class="text-decoration-none">
+                                <i class="bi bi-key"></i> 忘记密码？
+                            </a>
+                        </div>
+                        <div class="text-center mt-2">
                             <span class="text-muted">还没有账号？</span>
                             <a th:href="@{/register}" class="text-decoration-none">立即注册 <i class="bi bi-arrow-right"></i></a>
                         </div>

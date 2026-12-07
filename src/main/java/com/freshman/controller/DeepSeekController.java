@@ -74,14 +74,49 @@ public class DeepSeekController {
         model.addAttribute("title", "DeepSeek 问答");
         // 传给前端用于隔离 localStorage 里的会话ID（同浏览器换账号不得沿用上一个账号的会话）
         model.addAttribute("currentUser", principal == null ? "" : principal.getName());
-        model.addAttribute("quickQuestions", aiQaService.getQuickQuestions());
-        model.addAttribute("hotQuestions", aiQaService.getHotQuestions(10));
-        model.addAttribute("categories", aiQaService.getCategories());
+        model.addAttribute("deepSeekModel", deepSeekChatService.getModel());
         model.addAttribute("configured", deepSeekChatService.isConfigured());
         return "deepseek-chat";
     }
 
     // ==================== REST API 接口 ====================
+
+    @PostMapping(value = "/api/deepseek/stream", produces = "application/x-ndjson")
+    public void stream(@RequestBody ChatRequest request, Principal principal, HttpServletRequest http,
+                       jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        String session = request.getSessionId();
+        String question = request.getQuestion();
+        if (session == null || session.isBlank() || session.length() > 64 ||
+                question == null || question.isBlank() || question.length() > 16000) {
+            response.sendError(400);
+            return;
+        }
+        Long userId = currentUserResolver.resolveId(principal);
+        if (userId == null) {
+            response.sendError(401);
+            return;
+        }
+        response.setContentType("application/x-ndjson");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Accel-Buffering", "no");
+        var output = response.getOutputStream();
+        try {
+            deepSeekChatService.stream(question.trim(), session, userId, getClientIp(http),
+                    text -> writeEvent(output, "text", text));
+        } catch (java.io.IOException e) {
+            log.warn("DeepSeek 流式回答中断 ({})", e.getClass().getSimpleName());
+            writeEvent(output, "error", "回答未完成，请检查模型配置或稍后重试。");
+            return;
+        }
+        writeEvent(output, "done", "");
+    }
+
+    private static void writeEvent(java.io.OutputStream output, String type, String value) throws java.io.IOException {
+        String line = cn.hutool.json.JSONUtil.toJsonStr(Map.of("type", type, "value", value)) + "\n";
+        output.write(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        output.flush();
+    }
 
     /**
      * 按 turnId 回放一次提问的工具调用轨迹
@@ -278,7 +313,7 @@ public class DeepSeekController {
         data.put("tools", toolRegistry.names());
         data.put("toolCount", toolRegistry.size());
         data.put("tip", configured ? "DeepSeek 已就绪" :
-                "尚未配置 DeepSeek API Key，请设置环境变量 DEEPSEEK_API_KEY 后重启应用");
+                "请配置 DEEPSEEK_API_KEY，确认 APP_AI_DEEPSEEK_ENABLED=true 后重启应用");
         return Result.success(data);
     }
 
