@@ -1,0 +1,181 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <th:block th:replace="~{fragments/common :: head}"></th:block>
+    <title>文件知识库 - 智慧迎新系统</title>
+</head>
+<body>
+    <th:block th:replace="~{fragments/common :: navbar}"></th:block>
+
+    <div class="container py-5">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h3 class="fw-bold mb-0"><i class="bi bi-file-earmark-text"></i> 文件知识库</h3>
+                <a th:href="@{/admin}" class="text-muted small text-decoration-none">
+                    <i class="bi bi-arrow-left"></i> 返回后台
+                </a>
+            </div>
+            <form th:action="@{/admin/kb-file/rebuild}" method="post" class="d-inline">
+                <button type="submit" class="btn btn-outline-secondary"
+                        onclick="return confirm('将按“仅重建变更内容”的增量方式重建整个知识库索引，是否继续？');">
+                    <i class="bi bi-arrow-repeat"></i> 重建索引
+                </button>
+            </form>
+        </div>
+
+        <!-- flash 回显：成功 / 错误 / 警告（与 upload 页同一套写法） -->
+        <div th:if="${success}" class="alert alert-success alert-dismissible fade show">
+            <i class="bi bi-check-circle"></i> <span th:text="${success}"></span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+        <div th:if="${error}" class="alert alert-danger alert-dismissible fade show">
+            <i class="bi bi-exclamation-triangle"></i> <span th:text="${error}"></span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+        <div th:if="${warning}" class="alert alert-warning alert-dismissible fade show">
+            <i class="bi bi-exclamation-circle"></i> <span th:text="${warning}"></span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+
+        <!-- 功能说明：让管理员明白"传上来之后发生了什么" -->
+        <div class="alert alert-info border-0 shadow-sm">
+            <h6 class="fw-bold mb-2"><i class="bi bi-info-circle"></i> 这个页面是做什么的</h6>
+            <p class="mb-1 small">
+                上传的文件会被<strong>提取正文并入库</strong>，随后自动进入 AI 知识库：
+                系统把正文切成知识块并生成向量，之后学生在
+                <a th:href="@{/ai-chat}" class="alert-link">AI 问答</a>
+                里提问时，就能检索到文件里的内容并引用作答。
+            </p>
+            <p class="mb-1 small">
+                <strong>数据来源是叠加的</strong>：原有 10 路数据源（知识问答、常见问题、新闻、建筑……）不受影响，
+                文件知识库是新增的第 11 路来源，<strong>上传多少、知识库就扩多大，没有条数上限</strong>。
+            </p>
+            <p class="mb-0 small text-danger">
+                <i class="bi bi-shield-exclamation"></i>
+                提醒：文件内容会作为回答依据提供给 AI。请<strong>不要上传含敏感个人信息</strong>
+                （身份证号、手机号、家庭住址等）的文件。
+            </p>
+        </div>
+
+        <!-- 上传表单 -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-primary text-white">
+                <h5 class="mb-0"><i class="bi bi-cloud-upload"></i> 上传文件</h5>
+            </div>
+            <div class="card-body p-4">
+                <form th:action="@{/admin/kb-file/upload}" method="post" enctype="multipart/form-data">
+                    <div class="mb-3">
+                        <label class="form-label">选择文件 <span class="text-danger">*</span></label>
+                        <input type="file" name="file" class="form-control"
+                               accept=".txt,.md,.docx,.pdf" required>
+                        <small class="text-muted">
+                            支持 <span th:text="${supportedExt}">txt / md / docx / pdf</span>，
+                            单文件最大 <span th:text="${maxMb}">10</span>MB，
+                            正文超过 <span th:text="${maxChars}">300000</span> 字符会自动截断
+                        </small>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">标题（可选）</label>
+                        <input type="text" name="title" class="form-control" maxlength="300"
+                               placeholder="留空则使用文件名（去掉扩展名）">
+                        <small class="text-muted">标题会作为 AI 回答中的资料来源名称展示给学生</small>
+                    </div>
+                    <div class="alert alert-warning py-2 mb-3 small">
+                        <i class="bi bi-hourglass-split"></i>
+                        <strong>提交后会同步等待解析 + 索引重建</strong>，文件越大等待越久
+                        （小文件通常 1~3 秒，接近上限的大文件可能需要数十秒到一分钟）。
+                        请勿重复点击提交。
+                    </div>
+                    <button type="submit" class="btn btn-primary" id="uploadBtn">
+                        <i class="bi bi-cloud-upload"></i> 上传并入库
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 已入库文件列表 -->
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="fw-bold mb-0">
+                <i class="bi bi-collection"></i> 已入库文件
+                <span class="badge bg-secondary" th:text="${fileCount}">0</span>
+            </h5>
+            <small class="text-muted">列表中的"知识块数"是该文件在知识库里实际被切成的块数</small>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th style="width: 5%;">ID</th>
+                            <th style="width: 22%;">标题</th>
+                            <th style="width: 8%;">类型</th>
+                            <th style="width: 18%;">原始文件名</th>
+                            <th style="width: 9%;">正文字数</th>
+                            <th style="width: 9%;">知识块数</th>
+                            <th style="width: 14%;">上传时间</th>
+                            <th style="width: 15%;" class="text-center">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="row : ${rows}">
+                            <td th:text="${row.file.id}">1</td>
+                            <td><strong th:text="${row.file.title}">标题</strong></td>
+                            <td>
+                                <span class="badge"
+                                      th:classappend="${row.file.fileType == 'pdf'} ? 'bg-danger' :
+                                                      (${row.file.fileType == 'docx'} ? 'bg-primary' :
+                                                      (${row.file.fileType == 'md'} ? 'bg-info text-dark' : 'bg-secondary'))"
+                                      th:text="${row.file.fileType}">txt</span>
+                            </td>
+                            <td>
+                                <small class="text-muted text-break" th:text="${row.file.fileName}">文件名</small>
+                            </td>
+                            <td th:text="${row.file.charCount}">0</td>
+                            <td>
+                                <span th:if="${row.chunkCount > 0}" class="badge bg-success"
+                                      th:text="${row.chunkCount}">0</span>
+                                <span th:unless="${row.chunkCount > 0}" class="badge bg-warning text-dark"
+                                      title="该文件尚未产生知识块，可能从未重建索引">未索引</span>
+                            </td>
+                            <td>
+                                <small class="text-muted"
+                                       th:text="${row.file.createTime != null ? #temporals.format(row.file.createTime, 'yyyy-MM-dd HH:mm') : '—'}">时间</small>
+                            </td>
+                            <td class="text-center">
+                                <form th:action="@{/admin/kb-file/{id}/delete(id=${row.file.id})}" method="post"
+                                      style="display:inline;"
+                                      onsubmit="return confirm('确定删除该文件吗？删除后它会立即从 AI 知识库中移除，学生提问将不再引用它的内容。');">
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                                        <i class="bi bi-trash"></i> 删除
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(rows)}">
+                            <td colspan="8" class="text-center text-muted py-4">
+                                <i class="bi bi-inbox" style="font-size: 2rem;"></i>
+                                <p class="mt-2 mb-0">还没有上传任何文件</p>
+                                <small>用上面的表单上传一个 txt / md / docx / pdf 试试</small>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 同步重建耗时较长，提交后禁用按钮，避免管理员重复点击产生多次上传与重复重建
+        document.querySelector('form[action$="/upload"]').addEventListener('submit', function () {
+            const btn = document.getElementById('uploadBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> 正在解析并重建索引，请稍候…';
+        });
+    </script>
+
+    <th:block th:replace="~{fragments/common :: footer}"></th:block>
+    <th:block th:replace="~{fragments/common :: scripts}"></th:block>
+</body>
+</html>
